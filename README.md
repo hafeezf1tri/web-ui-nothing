@@ -35,13 +35,15 @@ as root.
 
 ### 1. Host agent, on each Proxmox host
 
-Copy `host-agent/` to the host, then check what it can read. This changes nothing:
+Get the code and check what the agent can read. The check changes nothing:
 
-    cd host-agent
+    apt install -y git
+    git clone https://github.com/hafeezf1tri/web-ui-nothing.git
+    cd web-ui-nothing/host-agent
     python3 host_agent.py --check
 
 Each running guest should be listed as `ok`, with its network ports and disk
-source. Then install it:
+source. If it ends with `OK`, install it:
 
     mkdir -p /opt/homelab-hud /etc/homelab-hud
     cp host_agent.py /opt/homelab-hud/
@@ -60,16 +62,25 @@ The hosts are not clustered, so each needs its own:
     pveum acl modify / --users hud@pve --roles PVEAuditor
     pveum user token add hud@pve dash --privsep 0
 
-Save the `value` it prints; it is shown only once. `--privsep 0` gives the token
+Save the `value` it prints; it is shown only once. You paste it into the
+hud-server's settings in step 3, as `hud@pve!dash=<value>`. `--privsep 0` gives the token
 the same rights as `hud@pve`, which has only PVEAuditor and no password.
+
+This step is manual because the agent never changes anything on the host. You can
+skip it at first: the graphs work without a token, but guests show as "VM 100"
+instead of their names, the activity log is empty, and VM CPU is shown as a share
+of the whole host. If you skip it, delete the `API`, `TOKEN` and `CA` lines from
+`hud-server.env` in step 3.
 
 ### 3. hud-server, in an Ubuntu 24.04 LXC
 
 Create an **unprivileged** container: 1 core, 512 MB RAM, 4 GB disk and a fixed
 address. Keep **nesting** enabled (the default); systemd's sandboxing needs it on
-Ubuntu 24.04. Copy `hud-server/` into it, then in the container:
+Ubuntu 24.04. Then, in the container:
 
-    cd hud-server
+    apt update && apt install -y git
+    git clone https://github.com/hafeezf1tri/web-ui-nothing.git
+    cd web-ui-nothing/hud-server
     mkdir -p /opt/homelab-hud /etc/homelab-hud
     cp -r hud_server.py demo.py static /opt/homelab-hud/
     install -m 600 hud-server.env.example /etc/homelab-hud/hud-server.env
@@ -80,7 +91,7 @@ Copy `/etc/pve/pve-root-ca.pem` from each Proxmox host to
 public certificates, not keys; they let the server verify who it sends the token to.
 
     chmod 644 /etc/homelab-hud/*-ca.pem
-    nano /etc/homelab-hud/hud-server.env      # addresses and tokens
+    nano /etc/homelab-hud/hud-server.env      # addresses and tokens (delete HOST lines you don't use)
     systemctl daemon-reload
     systemctl enable --now homelab-hud
 
@@ -94,6 +105,24 @@ the hud-server can then read the agent.
 
 The dashboard has no login: anyone on `192.168.0.0/24` can view it. Narrow
 `HUD_ALLOW` to change that, and do not forward port 8080 on your router.
+
+**Never put real tokens in this repository.** They belong only in
+`/etc/homelab-hud/hud-server.env` in the LXC, which is outside the cloned folder.
+
+## Update
+
+Run `git pull` in the cloned folder, then copy the program files again. Your
+settings in `/etc/homelab-hud/` are not touched.
+
+On a Proxmox host, in `host-agent/`:
+
+    cp host_agent.py /opt/homelab-hud/
+    systemctl restart homelab-hud-agent
+
+In the LXC, in `hud-server/`:
+
+    cp -r hud_server.py demo.py static /opt/homelab-hud/
+    systemctl restart homelab-hud
 
 ## Add a new host
 
