@@ -22,7 +22,13 @@ class FakeAPI:
                  "maxcpu": 8, "maxmem": 100, "uptime": 5, "template": 0},
                 {"type": "qemu", "node": "pve", "vmid": 900, "name": "tpl", "template": 1},
                 {"type": "lxc", "node": "other", "vmid": 101, "name": "elsewhere"},
+                {"type": "lxc", "node": "pve", "vmid": 102, "name": "web", "status": "running"},
                 {"type": "storage", "node": "pve"}]
+        if path == "/nodes/pve/lxc/102/interfaces":
+            return [{"name": "lo", "inet": "127.0.0.1/8"}, {"name": "eth0", "inet": "192.168.0.50/24"}]
+        if path == "/nodes/pve/status":
+            return {"cpuinfo": {"model": "Ryzen", "cpus": 16, "sockets": 1}, "pveversion": "pve-manager/8.3.0/abc",
+                    "rootfs": {"used": 1, "total": 4}, "wait": 0.01}
         assert path == "/nodes/pve/tasks?source=all&limit=50", path
         return [{"upid": "a", "type": "vzdump", "id": "100", "user": "root@pam", "starttime": 1, "endtime": 2, "status": "OK"},
                 {"upid": "b", "type": "qmstart", "id": "100", "user": "root@pam", "starttime": 9}]
@@ -30,8 +36,11 @@ class FakeAPI:
 
 class ServerTest(unittest.TestCase):
     def test_poll(self):
-        guests, tasks = hud.poll_once(FakeAPI(), None)
-        self.assertEqual(list(guests), ["100"])
+        guests, tasks, specs = hud.poll_once(FakeAPI(), None, hud.parse_ips("100=192.168.0.20, 103=x"))
+        self.assertEqual(list(guests), ["100", "102"])
+        self.assertEqual([g["ip"] for g in guests.values()], ["192.168.0.20", "192.168.0.50"])
+        self.assertEqual((specs["cpu"], specs["pve"], specs["rootfs"]), ("Ryzen", ["8.3.0"], [1, 4]))
+        self.assertIsNone(specs["swap"])          # absent fields are not errors
         self.assertEqual(guests["100"]["cores"], 8)
         self.assertEqual([t["id"] for t in tasks], ["b", "a"])
         self.assertIsNone(tasks[0]["end"])

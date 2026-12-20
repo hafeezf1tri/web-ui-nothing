@@ -10,7 +10,8 @@ KB, MB, GB = 1e3, 1e6, 1024 ** 3
 
 # vmid: (type, name, cores, RAM in GB, behaviour, RAM in use 0..1)
 HOSTS = [
-    {"id": "host1", "label": "M5", "node": "m5", "cores": 16, "ram": 32, "temp": 46, "guests": {
+    {"id": "host1", "label": "M5", "node": "m5", "cores": 16, "ram": 32, "temp": 46,
+     "ip": "192.168.0.10", "cpu": "AMD Ryzen 7 5825U with Radeon Graphics", "guests": {
         "100": ("qemu", "amp-games", 8, 16, "game", 0.62),
         "101": ("lxc", "adguard", 1, 0.5, "idle", 0.31),
         "102": ("lxc", "reverse-proxy", 1, 0.5, "idle", 0.22),
@@ -19,7 +20,8 @@ HOSTS = [
         "105": ("lxc", "home-automation", 2, 2, "idle", 0.48),
         "110": ("qemu", "test-vm", 4, 8, "stopped", 0),
     }},
-    {"id": "host2", "label": "Media", "node": "media", "cores": 4, "ram": 16, "temp": 41, "guests": {
+    {"id": "host2", "label": "Media", "node": "media", "cores": 4, "ram": 16, "temp": 41,
+     "ip": "192.168.0.11", "cpu": "Intel(R) N100", "guests": {
         "200": ("lxc", "jellyfin", 4, 6, "media", 0.44),
         "201": ("lxc", "file-share", 2, 2, "files", 0.35),
         "202": ("lxc", "downloads", 2, 2, "idle", 0.41),
@@ -161,17 +163,22 @@ class DemoHost:
             "disk_r": total("disk_r"), "disk_w": total("disk_w"), "uptime": int(t - self.born)}}
 
     def api(self, t):
-        return {"ok": True, "error": None,
+        specs = {"ip": self.spec["ip"], "cpu": self.spec["cpu"], "sockets": 1, "threads": self.spec["cores"],
+                 "kernel": "6.8.12-4-pve", "pve": ["8.3.0"], "boot": "efi",
+                 "rootfs": [28 * GB, 94 * GB], "swap": [1 * GB, 8 * GB], "ksm": int(2.6 * GB), "iowait": .0005}
+        return {"ok": True, "error": None, "specs": specs,
                 "guests": {v: {"type": g.type, "name": g.name, "cores": g.cores, "mem_max": g.mem_max,
                                "status": "stopped" if g.kind == "stopped" else "running",
-                               "uptime": 0 if g.kind == "stopped" else g.uptime}
+                               "uptime": 0 if g.kind == "stopped" else g.uptime,
+                               "disk": (8 if g.type == "lxc" else 120) * GB,
+                               "ip": None if g.kind == "stopped" else f"192.168.0.{v}"}
                            for v, g in self.guests.items()},
                 "tasks": sorted((dict(x) for x in self.tasks), key=lambda x: -x["start"])[:50]}
 
 
 def run(hub):
     now = time.time()
-    hosts = [DemoHost(spec, now) for spec in HOSTS]
+    hosts = [DemoHost(spec, now) for spec in HOSTS if spec["id"] in hub.hosts]
     for i in range(305, 0, -1):                  # start with a full history
         for h in hosts:
             hub.sample(h.spec["id"], h.step(now - i), now - i)

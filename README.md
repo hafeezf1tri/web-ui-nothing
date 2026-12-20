@@ -16,7 +16,7 @@ No Proxmox needed; works on Windows, macOS or Linux with Python 3.9+:
 
     python hud-server/hud_server.py --demo
 
-Open <http://localhost:8080>. Edit the files in `hud-server/static/` and reload
+Use `--demo 1` to preview a single host. Open <http://localhost:8080>. Edit the files in `hud-server/static/` and reload
 to see changes. The fake guests are listed at the top of `hud-server/demo.py`.
 
 - **Full screen:** F11, or the button. The pointer hides after 4 seconds.
@@ -160,8 +160,18 @@ The layout adjusts itself. Three hosts fit a 1080p screen; with more, it scrolls
 - **VM RAM** is what the VM occupies on the host. Guests rarely hand memory back,
   so it often sits near the limit and will differ from what the guest reports.
   Container RAM excludes reclaimable file cache.
-- **In and out** are from the guest's point of view. Above the line is in or read;
-  below is out or write. `±` is the scale at the graph's edge.
+- **Falling code** shows the host's CPU threads, one numbered lane each. A lane
+  fills from the bottom with that thread's load, and busy threads rain faster.
+- **Network** is from the guest's point of view: `↑` sent is above the line, `↓`
+  received below. For disks, reads are above and writes below. `±` is the scale at
+  the graph's edge.
+- **Host bars** turn amber above 80% and red above 92%. Container RAM does the same;
+  VM RAM does not, because it normally sits near the limit.
+- **Addresses:** containers are found automatically. Proxmox does not give a
+  read-only token the addresses of VMs, so list those yourself in
+  `hud-server.env`: `HOST1_GUEST_IPS=100=192.168.0.20,103=192.168.0.21`
+- **Specs** (CPU, versions, swap, root disk, IO delay, KSM) come from the Proxmox
+  API, so they refresh every 20 seconds rather than every second.
 - **Host network** counts physical ports only, so guest-to-guest traffic is not in it.
 - **Containers on ZFS:** disk reads include those served from ZFS's memory cache.
 

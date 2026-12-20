@@ -13,10 +13,6 @@
   <h1>homelab-hud</h1>
   <span id="demo" hidden>Demo data</span>
   <div id="links" role="status"></div>
-  <div id="key" aria-label="Colour key">
-    <span class="sw cpu">CPU</span><span class="sw ram">RAM</span>
-    <span class="sw net">Network</span><span class="sw disk">Disk</span>
-  </div>
   <div id="window" role="group" aria-label="History shown">
     <button type="button" data-min="1">1 min</button>
     <button type="button" data-min="2">2 min</button>
@@ -28,26 +24,26 @@
 
 <main id="hosts"><p id="wait">Connecting to hud-server…</p></main>
 
-<aside id="activity" aria-label="Activity">
-  <h2>Activity</h2>
+<aside id="activity" class="frame" aria-label="Activity">
+  <h2 class="title">Activity</h2>
   <ol id="log"></ol>
 </aside>
 
 <template id="t-host">
   <section class="host">
-    <div class="panel">
-      <header><h2 class="label"></h2><span class="sub"></span></header>
-      <div class="core">
-        <div class="reactor"><canvas></canvas><div class="hero"><b data-v="cpu"></b><span>% CPU</span></div></div>
-        <dl class="stats">
-          <div><dt>RAM</dt><dd data-v="mem"></dd></div>
-          <div><dt>Load</dt><dd data-v="load"></dd></div>
-          <div class="temp"><dt>CPU temp</dt><dd data-v="temp"></dd></div>
-          <div><dt>Uptime</dt><dd data-v="uptime"></dd></div>
-        </dl>
+    <div class="panel frame">
+      <h2 class="title label"></h2><span class="tag sub"></span>
+      <div class="hero"><b data-v="cpu"></b><span>% CPU</span>
+        <dl><div class="temp"><dt>temp</dt><dd data-v="temp"></dd></div><div><dt>load</dt><dd data-v="load"></dd></div></dl></div>
+      <div class="rain"><canvas role="img" aria-label="Load of each CPU thread"></canvas></div>
+      <div class="meters">
+        <div data-m="ram"><span>RAM</span><b></b><div class="bar"><i></i></div></div>
+        <div data-m="swap"><span>Swap</span><b></b><div class="bar"><i></i></div></div>
+        <div data-m="root"><span>Root disk</span><b></b><div class="bar"><i></i></div></div>
       </div>
-      <div class="plot net"><div class="cap"><span>Network</span><span class="io"><i>in</i> <b data-v="net_in"></b> <i>out</i> <b data-v="net_out"></b></span></div><canvas></canvas></div>
-      <div class="plot disk"><div class="cap"><span>Disk</span><span class="io"><i>read</i> <b data-v="disk_r"></b> <i>write</i> <b data-v="disk_w"></b></span></div><canvas></canvas></div>
+      <dl class="specs"></dl>
+      <div class="plot net"><div class="cap"><span>Network</span><span class="io"><i>↑</i><b data-v="net_out"></b><i>↓</i><b data-v="net_in"></b></span></div><canvas></canvas></div>
+      <div class="plot disk"><div class="cap"><span>Disk</span><span class="io"><i>R</i><b data-v="disk_r"></b><i>W</i><b data-v="disk_w"></b></span></div><canvas></canvas></div>
       <p class="stopped"></p>
     </div>
     <div class="guests"></div>
@@ -56,14 +52,16 @@
 </template>
 
 <template id="t-guest">
-  <article class="guest" tabindex="0">
-    <header><h3 class="label"></h3><span class="sub"></span><span class="flag" hidden></span><span class="ago" hidden></span></header>
-    <div class="cpu-row"><b class="big" data-v="cpu"></b><span class="unit">%</span>
+  <article class="guest frame" tabindex="0">
+    <h3 class="title label"></h3>
+    <span class="tag"><span class="flag" hidden></span><span class="ago" hidden></span><span class="sub"></span></span>
+    <div class="spec"><span class="size"></span><span class="ip"></span></div>
+    <div class="cpu-row"><div class="big"><b data-v="cpu"></b><span>% CPU</span></div>
       <div class="plot cpu"><canvas></canvas></div></div>
-    <div class="ram"><div class="cap"><span>RAM</span><b data-v="mem"></b></div><div class="meter"><i></i></div></div>
+    <div class="meters"><div data-m="ram"><span>RAM</span><b></b><div class="bar"><i></i></div></div></div>
     <div class="pair">
-      <div class="plot net"><div class="cap"><span><i>in</i> <b data-v="net_in"></b></span><span><i>out</i> <b data-v="net_out"></b></span></div><canvas></canvas></div>
-      <div class="plot disk"><div class="cap"><span><i>read</i> <b data-v="disk_r"></b></span><span><i>write</i> <b data-v="disk_w"></b></span></div><canvas></canvas></div>
+      <div class="plot net"><div class="cap"><span><i>↑</i><b data-v="net_out"></b></span><span><i>↓</i><b data-v="net_in"></b></span></div><canvas></canvas></div>
+      <div class="plot disk"><div class="cap"><span><i>R</i><b data-v="disk_r"></b></span><span><i>W</i><b data-v="disk_w"></b></span></div><canvas></canvas></div>
     </div>
   </article>
 </template>

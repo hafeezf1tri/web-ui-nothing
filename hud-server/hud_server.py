@@ -56,7 +56,7 @@ class Host:
         self.link = {"ok": False, "error": "waiting for first sample"}
         self.node = None         # Proxmox node name, reported by the agent
         # ok is None until the API has been tried.
-        self.meta = {"ok": None, "error": None, "guests": {}, "tasks": []}
+        self.meta = {"ok": None, "error": None, "guests": {}, "tasks": [], "specs": {}}
 
 
 class Hub:
@@ -194,8 +194,28 @@ class ProxmoxAPI:
             return json.load(r)["data"]
 
 
-def poll_once(api, node):
-    """(guests, tasks) for one node. `node` may be None on a standalone host."""
+def host_specs(status):
+    """The parts of /nodes/<node>/status worth showing."""
+    cpu = status.get("cpuinfo") or {}
+    pair = lambda k: [status[k].get("used"), status[k].get("total")] if status.get(k) else None
+    return {"cpu": cpu.get("model"), "sockets": cpu.get("sockets"), "threads": cpu.get("cpus"),
+            "kernel": (status.get("current-kernel") or {}).get("release"),
+            "pve": (status.get("pveversion") or "").split("/")[1:2],
+            "boot": (status.get("boot-info") or {}).get("mode"),
+            "rootfs": pair("rootfs"), "swap": pair("swap"),
+            "ksm": (status.get("ksm") or {}).get("shared"), "iowait": status.get("wait")}
+
+
+def container_ip(api, node, vmid):
+    for nic in api.get(f"/nodes/{node}/lxc/{vmid}/interfaces") or []:
+        if nic.get("name") != "lo" and nic.get("inet"):
+            return nic["inet"].split("/")[0]
+    return None
+
+
+def poll_once(api, node, ips=None):
+    """(guests, tasks, specs) for one node. `node` may be None on a standalone
+    host. `ips` are addresses given in the settings, by guest ID."""
     resources = api.get("/cluster/resources")
     if not node:
         node = next((r["node"] for r in resources if r.get("type") == "node"), None)
@@ -204,25 +224,40 @@ def poll_once(api, node):
     guests = {
         str(r["vmid"]): {"type": r["type"], "name": r.get("name") or str(r["vmid"]),
                          "status": r.get("status", "unknown"), "uptime": r.get("uptime", 0),
-                         "cores": r.get("maxcpu"), "mem_max": r.get("maxmem")}
+                         "cores": r.get("maxcpu"), "mem_max": r.get("maxmem"),
+                         "disk": r.get("maxdisk"), "ip": (ips or {}).get(str(r["vmid"]))}
         for r in resources
         if r.get("type") in ("qemu", "lxc") and r.get("node") == node and not r.get("template")}
+    path = quote(node, safe="")
+    for vmid, g in guests.items():
+        # Proxmox shows a VM's address only to tokens that can do more than read.
+        if g["type"] == "lxc" and g["status"] == "running" and not g["ip"]:
+            try:
+                g["ip"] = container_ip(api, path, vmid)
+            except urllib.error.HTTPError:
+                pass             # stopped since the list was made
+    try:
+        specs = host_specs(api.get(f"/nodes/{path}/status"))
+    except urllib.error.HTTPError:
+        specs = {}
     tasks = [{"id": t["upid"], "type": t["type"], "target": t.get("id") or "", "user": t.get("user", ""),
               "start": t["starttime"], "end": t.get("endtime"), "status": t.get("status")}
-             for t in api.get(f"/nodes/{quote(node, safe='')}/tasks?source=all&limit=50")]
+             for t in api.get(f"/nodes/{path}/tasks?source=all&limit=50")]
     tasks.sort(key=lambda t: -t["start"])
-    return guests, tasks
+    return guests, tasks, specs
 
 
-def follow_api(hub, hid, api, node, interval):
+def follow_api(hub, hid, api, node, ips, interval):
     while True:
         try:
-            guests, tasks = poll_once(api, node or hub.hosts[hid].node)
-            hub.meta(hid, ok=True, error=None, guests=guests, tasks=tasks)
+            guests, tasks, specs = poll_once(api, node or hub.hosts[hid].node, ips)
+            hub.meta(hid, ok=True, error=None, guests=guests, tasks=tasks,
+                     specs={**hub.hosts[hid].meta["specs"], **specs})
         except urllib.error.HTTPError as e:
             hub.meta(hid, ok=False, error=f"HTTP {e.code}" + (
                 " (token rejected)" if e.code == 401 else " (no permission)" if e.code == 403 else ""))
-        except (OSError, ValueError, KeyError, http.client.HTTPException) as e:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError,
+                http.client.HTTPException) as e:
             hub.meta(hid, ok=False, error=reason(e))
         time.sleep(interval)
 
@@ -311,19 +346,27 @@ def load_env_file(path):
                 os.environ.setdefault(key.strip(), value.strip().strip("'\""))
 
 
+def parse_ips(text):
+    """'100=192.168.0.20, 103=192.168.0.21' -> {'100': '192.168.0.20', ...}"""
+    pairs = (p.split("=", 1) for p in text.split(",") if "=" in p)
+    return {vmid.strip(): ip.strip() for vmid, ip in pairs}
+
+
 def host_configs(env):
     """HOST1_*, HOST2_*, ... up to the first number without an AGENT."""
     n = 1
     while env.get(f"HOST{n}_AGENT"):
         get = lambda k: env.get(f"HOST{n}_{k}", "").strip()
         yield {"id": f"host{n}", "label": get("LABEL") or f"Host {n}", "agent": get("AGENT"),
-               "api": get("API"), "token": get("TOKEN"), "ca": get("CA"), "node": get("NODE")}
+               "api": get("API"), "token": get("TOKEN"), "ca": get("CA"), "node": get("NODE"),
+               "ips": parse_ips(get("GUEST_IPS"))}
         n += 1
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--demo", action="store_true", help="show generated data")
+    p.add_argument("--demo", nargs="?", const=2, type=int, choices=(1, 2), metavar="HOSTS",
+                   help="show generated data for 1 or 2 hosts (default 2)")
     p.add_argument("--env", metavar="FILE", help="read settings from this file")
     p.add_argument("--listen", metavar="ADDR:PORT")
     a = p.parse_args()
@@ -337,7 +380,7 @@ def main():
 
     if a.demo:
         import demo
-        hub = Hub([Host(h["id"], h["label"]) for h in demo.HOSTS], demo=True)
+        hub = Hub([Host(h["id"], h["label"]) for h in demo.HOSTS[:a.demo]], demo=True)
         threads.append((demo.run, (hub,)))
     else:
         configs = list(host_configs(env))
@@ -346,13 +389,14 @@ def main():
         hub = Hub([Host(c["id"], c["label"]) for c in configs])
         interval = min(300.0, max(5.0, float(env.get("HUD_API_INTERVAL") or 20)))
         for c in configs:
+            hub.meta(c["id"], specs={"ip": urlsplit(c["agent"]).hostname})
             threads.append((follow_agent, (hub, c["id"], c["agent"])))
             if c["api"] and c["token"]:
                 try:
                     api = ProxmoxAPI(c["api"], c["token"], c["ca"])
                 except (OSError, ValueError) as e:
                     sys.exit(f"{c['label']}: cannot set up the API client ({c['ca'] or c['api']}): {e}")
-                threads.append((follow_api, (hub, c["id"], api, c["node"], interval)))
+                threads.append((follow_api, (hub, c["id"], api, c["node"], c["ips"], interval)))
             else:
                 hub.meta(c["id"], ok=False, error="not configured")
 

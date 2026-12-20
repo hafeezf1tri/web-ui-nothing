@@ -6,7 +6,7 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const css = getComputedStyle(document.documentElement);
-const C = Object.fromEntries(["cpu", "net", "disk", "ram", "line", "panel", "ink-3"].map(
+const C = Object.fromEntries(["cpu", "net", "disk", "line", "track", "void", "ink", "ink-3"].map(
   k => [k, css.getPropertyValue("--" + k).trim()]));
 const FONT = getComputedStyle(document.body).fontFamily;
 const DELAY = 1250;            // ms the display runs behind the newest sample
@@ -120,6 +120,7 @@ class Trace extends Painter {
   constructor(canvas, series, color, up, down, fixed) {
     super(canvas);
     Object.assign(this, { series, color, up, down, fixed, scale: fixed || SCALES[0] });
+    this.name = up.startsWith("net") ? "net" : "disk";
   }
 
   draw(now, hover) {
@@ -136,7 +137,7 @@ class Trace extends Painter {
         for (let i = first; i <= last; i++) if (s.v[m][i] > peak) peak = s.v[m][i];
       const want = SCALES.find(v => v >= peak) || peak;
       this.scale = calm.matches ? want : this.scale + (want - this.scale) * .12;
-      this.label = "± " + rate(want).replace(".0", "");
+      this.label = `${this.name} ±${rate(want).replace(".0", "")}`;
     }
     const base = this.down ? Math.round(h / 2) : h - 2;
     const reach = this.down ? base - 4 : base - 5;
@@ -152,7 +153,7 @@ class Trace extends Painter {
     if (this.label && h > 34) {
       const size = Math.max(10, Math.min(innerHeight / 83, h * .2));
       g.font = `${size}px ${FONT}`; g.textBaseline = "top";
-      g.globalAlpha = .8; g.fillStyle = C.panel;       // keep it legible over a trace
+      g.globalAlpha = .8; g.fillStyle = C.void;       // keep it legible over a trace
       g.fillRect(0, 0, g.measureText(this.label).width + 4, size + 2);
       g.globalAlpha = 1; g.fillStyle = C["ink-3"]; g.fillText(this.label, 0, 1);
     }
@@ -184,8 +185,12 @@ class Trace extends Painter {
     const live = s.at(metric, now);
     if (ok(live)) point(x(now), y(live));
     close();
-    g.globalAlpha = .16; g.fillStyle = color; g.fill(fill);
-    g.globalAlpha = 1; g.strokeStyle = color; g.lineWidth = 1.75; g.lineJoin = "round"; g.stroke(path);
+    const wash = g.createLinearGradient(0, base + sign * reach, 0, base);
+    wash.addColorStop(0, color + "90"); wash.addColorStop(1, color + "14");
+    g.fillStyle = wash; g.fill(fill);
+    g.strokeStyle = color; g.lineJoin = "round";
+    g.globalAlpha = .22; g.lineWidth = 5; g.stroke(path);        // glow
+    g.globalAlpha = 1; g.lineWidth = 1.75; g.stroke(path); g.fillStyle = color;
     if (ok(live)) {
       g.globalAlpha = .28; g.beginPath(); g.arc(px, py, 6.5, 0, 7); g.fill();
       g.globalAlpha = 1; g.beginPath(); g.arc(px, py, 3, 0, 7); g.fill();
@@ -193,60 +198,61 @@ class Trace extends Painter {
   }
 }
 
-/* The host instrument. Outer arc: RAM. Spokes: one per CPU thread. Sparks
-   between spokes and centre: network traffic, inward for received and outward
-   for sent, more of them the busier the link. */
-class Reactor extends Painter {
-  constructor(canvas) { super(canvas); this.cores = []; this.sparks = []; this.due = [0, 0]; }
+/* The host instrument: falling code, one lane per CPU thread. Each lane fills
+   from the bottom with that thread's load, and busier threads rain faster. */
+const GLYPHS = "0123456789ABCDEF<>[]{}/\\|=+-*#$%&:;?";
+const glyph = () => GLYPHS[Math.random() * GLYPHS.length | 0];
 
-  draw(dt, target, mem, netIn, netOut) {
-    const { g, w, h } = this, R = Math.min(w, h) / 2 - 3;
-    if (R < 30) return;
-    const ease = calm.matches ? 1 : 1 - Math.exp(-dt / 220);
+class Rain extends Painter {
+  constructor(canvas) { super(canvas); this.load = []; this.columns = []; }
+
+  /** Split the width into lanes, each a few characters wide. */
+  shape(lanes) {
+    const key = `${this.w}x${this.h}x${lanes}`;
+    if (key === this.key) return;
+    this.key = key;
+    this.size = Math.max(9, Math.min(innerHeight / 72, this.h / 5));
+    this.step = this.size * .62;
+    this.lane = this.w / lanes;
+    this.wide = Math.max(1, Math.floor((this.lane - 4) / this.step));
+    this.rows = Math.max(2, Math.floor((this.h - this.size) / this.size));
+    this.columns = Array.from({ length: lanes * this.wide }, () => ({
+      drop: -Math.random() * this.rows * 2, pace: .6 + Math.random() * .8,
+      cells: Array.from({ length: this.rows }, glyph) }));
+  }
+
+  draw(dt, target) {
+    const { g, w, h } = this, lanes = target.length;
+    if (w < 40 || h < 24 || !lanes) return;
+    this.shape(lanes);
+    const ease = calm.matches ? 1 : 1 - Math.exp(-dt / 220), { size, step, rows } = this;
     g.clearRect(0, 0, w, h);
-    g.save(); g.translate(w / 2, h / 2);
-
-    const ring = (frac, color) => {
-      g.strokeStyle = color; g.lineWidth = R * .03; g.beginPath();
-      g.arc(0, 0, R - 1, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, frac)); g.stroke();
-    };
-    ring(1, C.line);
-    if (ok(mem)) ring(mem, C.ram);
-
-    const n = target.length, r1 = R * .66, r2 = R * .92, step = Math.PI * 2 / (n || 1);
-    const pad = Math.min(step * .16, 2.5 / r1);
-    for (let i = 0; i < n; i++) {
-      const v = this.cores[i] = (this.cores[i] ?? 0) + (target[i] - (this.cores[i] ?? 0)) * ease;
-      const a = -Math.PI / 2 + i * step + pad, b = -Math.PI / 2 + (i + 1) * step - pad;
-      const sector = (to, color, alpha) => {
-        g.globalAlpha = alpha; g.fillStyle = color; g.beginPath();
-        g.arc(0, 0, to, a, b); g.arc(0, 0, r1, b, a, true); g.fill();
-      };
-      sector(r2, C.line, .6);
-      sector(r1 + Math.max(1, (r2 - r1) * v / 100), C.cpu, .62 + .38 * v / 100);
-    }
-    g.globalAlpha = 1;
-
-    if (!calm.matches) {
-      const inner = R * .4, outer = r1 - 4;
-      [netIn, netOut].forEach((v, dir) => {
-        const perSec = !ok(v) || v < 200 ? 0 : 1.5 * Math.pow(Math.log10(v / 100), 2);
-        this.due[dir] += perSec * Math.min(dt, 100) / 1000;
-        while (this.due[dir] >= 1) {
-          this.due[dir]--;
-          if (this.sparks.length < 160)
-            this.sparks.push({ dir, p: 0, a: Math.random() * Math.PI * 2, s: .6 + Math.random() * .5 });
+    g.font = `${size}px ${FONT}`; g.textBaseline = "top"; g.textAlign = "center";
+    for (let i = 0; i < lanes; i++) {
+      const v = this.load[i] = (this.load[i] ?? 0) + (target[i] - (this.load[i] ?? 0)) * ease;
+      const fill = v / 100 * rows, left = i * this.lane + (this.lane - this.wide * step) / 2;
+      for (let k = 0; k < this.wide; k++) {
+        const c = this.columns[i * this.wide + k], x = left + (k + .5) * step;
+        if (!calm.matches) {
+          c.drop += dt / 1000 * c.pace * (3 + v * .22);
+          if (c.drop > rows + 7) { c.drop = -Math.random() * rows; c.pace = .6 + Math.random() * .8; }
+          if (Math.random() < dt / 260) c.cells[Math.random() * rows | 0] = glyph();
         }
-      });
-      g.strokeStyle = C.net; g.lineWidth = R * .022; g.lineCap = "round";
-      this.sparks = this.sparks.filter(k => (k.p += dt / 1000 * k.s) < 1);
-      for (const k of this.sparks) {
-        const p = k.dir ? k.p : 1 - k.p, r = inner + (outer - inner) * p, a = k.a + k.p * .9;
-        g.globalAlpha = Math.sin(k.p * Math.PI) * (k.dir ? .6 : 1);
-        g.beginPath(); g.arc(0, 0, r, a, a + .13); g.stroke();
+        for (let r = 0; r < rows; r++) {
+          const behind = c.drop - r, height = rows - r;          // rows above the floor
+          const solid = Math.min(1, Math.max(0, fill - height + 1));
+          const tail = calm.matches || behind < 0 || behind > 7 ? 0 : 1 - behind / 7;
+          const head = tail && behind < 1, alpha = Math.max(.07, solid * .95, tail * .5);
+          g.globalAlpha = head ? .9 : alpha; g.fillStyle = head ? C.ink : C.cpu;
+          g.fillText(c.cells[r], x, r * size);
+        }
+      }
+      if (this.lane > size * 1.1) {
+        g.globalAlpha = 1; g.fillStyle = C["ink-3"];
+        g.fillText(String(i), i * this.lane + this.lane / 2, rows * size + size * .12);
       }
     }
-    g.restore(); g.globalAlpha = 1;
+    g.globalAlpha = 1;
   }
 }
 
@@ -254,14 +260,22 @@ class Reactor extends Painter {
 
 const values = root => Object.fromEntries([...root.querySelectorAll("[data-v]")].map(e => [e.dataset.v, e]));
 
+/** Fill in a labelled bar. `judge` turns it amber above 80% and red above 92%. */
+function meter(root, name, used, max, judge) {
+  const el = $(`[data-m="${name}"]`, root), f = ok(used) && max ? Math.min(1, used / max) : 0;
+  text($("b", el), ram(used, max) + (f ? `  ${String(Math.round(f * 100)).padStart(3)}%` : ""));
+  $(".bar i", el).style.transform = `scaleX(${f})`;
+  el.classList.toggle("high", judge && f > .8 && f <= .92); el.classList.toggle("full", judge && f > .92);
+}
+
 class Guest {
   constructor(host, id) {
     this.host = host; this.id = id; this.series = new Series(); this.hoverX = null;
     const el = this.el = $("#t-guest").content.firstElementChild.cloneNode(true);
-    this.v = values(el); this.meter = $(".meter i", el);
+    this.v = values(el);
     this.traces = [
       new Trace($(".plot.cpu canvas", el), this.series, C.cpu, "cpu", null, 100),
-      new Trace($(".plot.net canvas", el), this.series, C.net, "net_in", "net_out"),
+      new Trace($(".plot.net canvas", el), this.series, C.net, "net_out", "net_in"),
       new Trace($(".plot.disk canvas", el), this.series, C.disk, "disk_r", "disk_w")];
     el.addEventListener("pointermove", e => {
       const c = e.target.closest("canvas"); if (!c) { this.hoverX = null; return; }
@@ -281,16 +295,20 @@ class Guest {
     const meta = this.host.meta.guests[this.id] || {};
     this.type = s.type; this.seen = t;
     const cores = meta.cores || s.cores || this.host.threads;
-    this.memMax = s.mem_max || meta.mem_max || null;
+    this.memMax = s.mem_max || meta.mem_max || null; this.cores = s.cores;
     // The agent reports cores in use; show the share of what the guest is given.
     this.series.push(t, { ...s, cpu: ok(s.cpu) && cores ? Math.min(100, s.cpu / cores * 100) : NaN });
   }
 
   describe() {
-    const meta = this.host.meta.guests[this.id], kind = this.type === "qemu" ? "VM" : "CT";
-    text($(".label", this.el), meta ? meta.name : `${kind} ${this.id}`);
-    const up = meta && meta.uptime ? meta.uptime + (Date.now() - this.host.metaAt) / 1000 : 0;
-    text($(".sub", this.el), (meta ? `${kind} ${this.id}` : "") + (up ? ` · up ${duration(up)}` : ""));
+    const meta = this.host.meta.guests[this.id] || {}, el = this.el;
+    const kind = `${this.type === "qemu" ? "VM" : "CT"} ${this.id}`, cores = meta.cores || this.cores;
+    text($(".label", el), meta.name || kind);
+    const up = meta.uptime ? meta.uptime + (Date.now() - this.host.metaAt) / 1000 : 0;
+    text($(".sub", el), [meta.name && meta.name !== kind && kind, up && `up ${duration(up)}`].filter(Boolean).join(", "));
+    text($(".size", el), [cores && `${+cores.toFixed(1)} core${cores === 1 ? "" : "s"}`,
+      meta.disk && `${Math.round(meta.disk / 1024 ** 3)} GB disk`].filter(Boolean).join(", "));
+    text($(".ip", el), meta.ip || "");
   }
 
   hoverTime(now) { return this.hoverX === null ? null : now - (1 - this.hoverX) * span; }
@@ -299,9 +317,8 @@ class Guest {
     const h = this.hoverTime(now), t = h || now, s = this.series;
     const mem = s.at("mem", t);
     text(this.v.cpu, pct(s.at("cpu", t)));
-    text(this.v.mem, ram(mem, this.memMax));
+    meter(this.el, "ram", mem, this.memMax, this.type === "lxc");
     for (const m of ["net_in", "net_out", "disk_r", "disk_w"]) text(this.v[m], rate(s.at(m, t)));
-    this.meter.style.transform = `scaleX(${ok(mem) && this.memMax ? Math.min(1, mem / this.memMax) : 0})`;
     const ago = $(".ago", this.el);
     ago.hidden = !h;
     if (h) text(ago, `${Math.round((now - h) / 1000)}s ago`);
@@ -323,9 +340,9 @@ class Host {
     const el = this.el = $("#t-host").content.firstElementChild.cloneNode(true);
     this.v = values(el);
     text($(".label", el), h.label);
-    this.reactor = new Reactor($(".reactor canvas", el));
+    this.rain = new Rain($(".rain canvas", el));
     this.traces = [
-      new Trace($(".plot.net canvas", el), this.series, C.net, "net_in", "net_out"),
+      new Trace($(".plot.net canvas", el), this.series, C.net, "net_out", "net_in"),
       new Trace($(".plot.disk canvas", el), this.series, C.disk, "disk_r", "disk_w")];
     this.setMeta(h.meta);
     for (const s of h.history) this.push(s);
@@ -359,10 +376,31 @@ class Host {
     text($(".stopped", this.el), off.length ? "Stopped: " + off.map(([, m]) => m.name).join(", ") : "");
     const n = this.guests.size;
     text($(".sub", this.el), `${n} guest${n === 1 ? "" : "s"} running`);
+    this.describe();
     const lost = $(".lost", this.el);
     lost.hidden = this.link.ok;
     if (!this.link.ok) text($("span", lost), (this.last
       ? `Last sample ${duration((serverNow() - this.last.t) / 1000)} ago` : "Never connected") + ` (${this.link.error})`);
+  }
+
+  /** What the machine is: changes rarely, refreshed with the API. */
+  describe() {
+    const m = this.meta.specs || {}, h = this.last && this.last.host, gb = v => (v / 1024 ** 3).toFixed(1) + " GB";
+    const cpu = m.cpu && m.cpu.replace(/\((R|TM)\)/gi, "").replace(/ (with|CPU|@|\d+-Core).*$/i, "");
+    const rows = [["Address", m.ip, "ip"], ["CPU", cpu], ["Threads", m.threads && `${m.threads}, ${m.sockets} socket${m.sockets === 1 ? "" : "s"}`],
+      ["Proxmox", m.pve && m.pve[0]], ["Kernel", m.kernel], ["Boot", m.boot && m.boot.toUpperCase()],
+      ["IO delay", ok(m.iowait) && (m.iowait * 100).toFixed(2) + "%"], ["KSM shared", ok(m.ksm) && gb(m.ksm)],
+      ["Uptime", h && duration(h.uptime)]].filter(r => r[1]);
+    const box = $(".specs", this.el), key = JSON.stringify(rows);
+    if (key !== this.specKey) {
+      this.specKey = key;
+      box.replaceChildren(...rows.flatMap(([k, v, cls]) => [["dt", k], ["dd", v]].map(([tag, value]) => {
+        const e = document.createElement(tag); e.textContent = value; if (cls) e.className = cls; return e; })));
+    }
+    for (const [name, pair] of [["swap", m.swap], ["root", m.rootfs]]) {
+      $(`[data-m="${name}"]`, this.el).hidden = !pair;
+      if (pair) meter(this.el, name, pair[0], pair[1], true);
+    }
   }
 
   readout(now) {
@@ -370,17 +408,15 @@ class Host {
     text(this.v.cpu, pct(s.at("cpu", now)));
     for (const m of ["net_in", "net_out", "disk_r", "disk_w"]) text(this.v[m], rate(s.at(m, now)));
     if (!h) return;
-    text(this.v.mem, ram(s.at("mem", now), h.mem_max));
-    text(this.v.load, h.load.length ? h.load.map(x => x.toFixed(x < 10 ? 1 : 0)).join("  ") : "–");
+    meter(this.el, "ram", s.at("mem", now), h.mem_max, true);
+    text(this.v.load, h.load.length ? h.load.map(x => x.toFixed(x < 10 ? 1 : 0)).join(" ") : "–");
     text(this.v.temp, ok(h.temp) ? Math.round(h.temp) + " °C" : "no sensor");
     $(".temp", this.el).classList.toggle("hot", h.temp >= 85);
-    text(this.v.uptime, duration(h.uptime));
   }
 
   draw(now, dt) {
     const s = this.series, h = this.last && this.last.host, live = ok(s.at("cpu", now));
-    this.reactor.draw(dt, h ? (live ? h.cores : h.cores.map(() => 0)) : [],
-      h ? s.at("mem", now) / h.mem_max : NaN, s.at("net_in", now), s.at("net_out", now));
+    this.rain.draw(dt, h ? (live ? h.cores : h.cores.map(() => 0)) : []);
     for (const t of this.traces) t.draw(now);
     for (const g of this.guests.values()) {
       const hover = g.hoverTime(now);
@@ -389,7 +425,7 @@ class Host {
   }
 
   destroy() {
-    this.reactor.destroy(); this.traces.forEach(t => t.destroy());
+    this.rain.destroy(); this.traces.forEach(t => t.destroy());
     for (const g of this.guests.values()) g.destroy();
     this.el.remove();
   }
@@ -409,11 +445,16 @@ function layout() {
     let best = 1, score = Infinity;
     for (let c = 1; c <= 8; c++) {
       const rows = Math.ceil(n / c), cw = w / c, ch = height / rows;
-      if (c > 1 && cw < 16.5 * rem) break;
-      const miss = Math.abs(Math.log(cw / ch / 1.6)) + (rows * c - n) * .25 + (ch < 11 * rem ? 2 : 0);
+      if (c > 1 && cw < 22 * rem) break;
+      const miss = Math.abs(Math.log(cw / ch / 1.7)) + (rows * c - n) * .12 + (ch < 13 * rem ? 2 : 0);
       if (miss < score) { score = miss; best = c; }
     }
     if (innerWidth > 1100) box.style.setProperty("--cols", best);
+    const spare = Math.ceil(n / best) * best - n, top = [...h.guests.values()].sort((a, b) => (b.memMax || 0) - (a.memMax || 0))[0];
+    for (const g of h.guests.values()) {
+      const big = g === top && spare > 0 && n > 2;
+      g.el.style.gridColumn = big ? `span ${spare + 1}` : ""; g.el.style.order = big ? -1 : "";
+    }
   }
 }
 
@@ -432,7 +473,7 @@ const VERBS = {
 const WHOLE = {
   vncshell: "Open node shell", termproxy: "Open terminal", aptupdate: "Refresh package lists", startall: "Start all guests",
   stopall: "Stop all guests", suspendall: "Suspend all guests", download: "Download file", imgcopy: "Copy image", imgdel: "Delete image",
-  spiceshell: "Open node shell", zfscreate: "Create ZFS pool", acmerenew: "Renew certificate",
+  spiceshell: "Open node shell", push_file: "Copy a file into a container", pull_file: "Copy a file out of a container", zfscreate: "Create ZFS pool", acmerenew: "Renew certificate",
 };
 
 function sentence(task, host) {
