@@ -153,6 +153,21 @@ button[aria-pressed="true"] { color: var(--ink); background: var(--line); }
 @keyframes arrive { from { opacity: 0; max-height: 0; padding-block: 0; background: rgb(58 143 224 / .25); } to { max-height: 8rem; } }
 @keyframes beat { to { opacity: .25; } }
 
+/* A single host gets the full height: bigger instrument, taller graphs. */
+@media (min-width: 1101px) {
+  .host:only-child { background: repeating-radial-gradient(circle at 12.5rem 15rem,
+    transparent 0 calc(6rem - 1px), rgb(120 170 200 / .085) calc(6rem - 1px) 6rem); }
+  .host:only-child .core { flex: none; grid-template-columns: 1fr; gap: 1.6rem; margin-top: .5rem; }
+  .host:only-child .reactor { width: 23rem; height: 23rem; max-height: none; }
+  .host:only-child .hero b { font-size: 5rem; }
+  .host:only-child .hero span { font-size: 1.1rem; }
+  .host:only-child .stats { grid-template-columns: 1fr 1fr; gap: 1rem 1.5rem; }
+  .host:only-child .stats dt { font-size: 1rem; }
+  .host:only-child .stats dd { font-size: 1.5rem; }
+  .host:only-child .panel .plot { flex: 1 1 0; margin-top: .9rem; }
+  .host:only-child .panel .plot .cap { font-size: 1rem; }
+}
+
 /* Laptops and phones: let the page scroll instead of squeezing. */
 @media (max-width: 1100px) {
   html { font-size: 14px; }
