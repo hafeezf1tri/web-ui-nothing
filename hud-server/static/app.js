@@ -20,6 +20,7 @@ const hosts = new Map();
 let span = 120000;             // ms of history drawn
 let skew = null;               // server clock minus browser clock
 let serverUp = false;
+let build = null;              // frontend version this page was loaded with
 
 // -- formatting ---------------------------------------------------------------
 
@@ -505,6 +506,8 @@ function connect() {
   const es = new EventSource("/events");
   const on = (name, f) => es.addEventListener(name, e => f(JSON.parse(e.data)));
   on("hello", m => {
+    if (build !== null && build !== m.build) return location.reload();
+    build = m.build;
     for (const h of hosts.values()) h.destroy();
     hosts.clear(); $("#hosts").replaceChildren();
     skew = m.now - Date.now(); serverUp = true;

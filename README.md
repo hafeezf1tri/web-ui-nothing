@@ -124,6 +124,26 @@ In the LXC, in `hud-server/`:
     cp -r hud_server.py demo.py static /opt/homelab-hud/
     systemctl restart homelab-hud
 
+### Automatic updates for the dashboard (optional)
+
+The LXC can check GitHub every 5 minutes and install what it finds on `main`. If
+a new version does not stay running, it goes back to the previous one. Open pages
+reload themselves. In the LXC, in `hud-server/auto-update/`:
+
+    install -m 755 homelab-hud-update /usr/local/sbin/
+    cp homelab-hud-update.service homelab-hud-update.timer /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now homelab-hud-update.timer
+
+It expects the clone in `/root/web-ui-nothing`. Check on it with
+`journalctl -u homelab-hud-update`, update right now with
+`systemctl start homelab-hud-update`, or turn it off with
+`systemctl disable --now homelab-hud-update.timer`.
+
+Anyone who can push to the repository can then run code in this container, so
+protect the GitHub account with two-factor login. Keep updating the Proxmox hosts
+by hand for the same reason. Changes to the systemd units also need a manual copy.
+
 ## Add a new host
 
 1. Do steps 1 and 2 on the new host.

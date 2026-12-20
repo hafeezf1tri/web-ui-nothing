@@ -1,0 +1,9 @@
+[Unit]
+Description=Update homelab-hud from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/homelab-hud-update
+TimeoutStartSec=3min

@@ -10,6 +10,7 @@ Standard library only. Configuration: see hud-server.env.example.
 """
 import argparse
 import collections
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -35,6 +36,15 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/app.js": ("app.js", "text/javascript; charset=utf-8")}
 
 
+def build_id():
+    """Changes when the frontend does, so open pages know to reload."""
+    h = hashlib.sha256()
+    for name, _ in FILES.values():
+        with open(os.path.join(STATIC, name), "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()[:12]
+
+
 def dumps(x):
     return json.dumps(x, separators=(",", ":"))
 
@@ -56,6 +66,7 @@ class Hub:
     def __init__(self, hosts, demo=False):
         self.hosts = {h.id: h for h in hosts}
         self.demo = demo
+        self.build = build_id()
         self.lock = threading.Lock()
         self.clients = set()
 
@@ -101,8 +112,8 @@ class Hub:
                 '{"id":%s,"label":%s,"link":%s,"meta":%s,"history":[%s]}' % (
                     dumps(h.id), dumps(h.label), dumps(h.link), dumps(h.meta),
                     ",".join(h.history)) for h in self.hosts.values())
-            hello = 'event: hello\ndata: {"now":%d,"demo":%s,"hosts":[%s]}\n\n' % (
-                time.time() * 1000, dumps(self.demo), hosts)
+            hello = 'event: hello\ndata: {"now":%d,"build":%s,"demo":%s,"hosts":[%s]}\n\n' % (
+                time.time() * 1000, dumps(self.build), dumps(self.demo), hosts)
             q = queue.Queue(maxsize=240)
             self.clients.add(q)
             return q, hello.encode()

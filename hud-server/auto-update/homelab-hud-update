@@ -1,0 +1,44 @@
+#!/bin/sh
+# Installs the newest homelab-hud from GitHub, and goes back to the previous
+# version if the new one does not stay running. Run by homelab-hud-update.timer.
+#
+# Installed as a copy in /usr/local/sbin, so a pull never changes this script,
+# which runs as root. The dashboard itself runs unprivileged.
+set -eu
+REPO=${HUD_REPO:-/root/web-ui-nothing}
+APP=${HUD_APP:-/opt/homelab-hud}
+TRIED=$APP.tried          # last commit installed or rejected
+
+cd "$REPO"
+git fetch --quiet origin main
+new=$(git rev-parse origin/main)
+if [ "$new" = "$(cat "$TRIED" 2>/dev/null || true)" ]; then exit 0; fi
+git merge --quiet --ff-only origin/main
+
+rm -rf "$APP.new"
+mkdir -p "$APP.new"
+cp -r hud-server/hud_server.py hud-server/demo.py hud-server/static "$APP.new/"
+echo "$new" > "$TRIED"
+if [ -d "$APP" ] && diff -r -x __pycache__ "$APP" "$APP.new" >/dev/null; then
+    rm -rf "$APP.new"
+    echo "$new: no dashboard changes"
+    exit 0
+fi
+
+rm -rf "$APP.old"
+if [ -d "$APP" ]; then mv "$APP" "$APP.old"; fi
+mv "$APP.new" "$APP"
+systemctl restart homelab-hud || true
+sleep "${HUD_SETTLE:-8}"
+if systemctl is-active --quiet homelab-hud; then
+    echo "$new: installed"
+    exit 0
+fi
+
+echo "$new: does not start, going back to the previous version" >&2
+if [ -d "$APP.old" ]; then
+    rm -rf "$APP"
+    mv "$APP.old" "$APP"
+    systemctl restart homelab-hud
+fi
+exit 1
