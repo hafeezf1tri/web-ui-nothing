@@ -1,0 +1,149 @@
+# homelab-hud
+
+A full-screen, per-second dashboard for a Proxmox homelab. Python standard
+library and plain HTML/CSS/JS: nothing to install, nothing to build.
+
+```
+Proxmox host 1 ── host-agent :9101 ─┐  1 s samples
+Proxmox host 2 ── host-agent :9101 ─┼─► hud-server :8080 ──► browser
+Proxmox API (both hosts) :8006 ─────┘   (its own LXC)        one live stream
+                     names, uptime, tasks every 20 s
+```
+
+## See it now: demo mode
+
+No Proxmox needed; works on Windows, macOS or Linux with Python 3.9+:
+
+    python hud-server/hud_server.py --demo
+
+Open <http://localhost:8080>. Edit the files in `hud-server/static/` and reload
+to see changes. The fake guests are listed at the top of `hud-server/demo.py`.
+
+- **Full screen:** F11, or the button. The pointer hides after 4 seconds.
+- **History:** 1, 2 or 5 minutes. Five minutes are always kept, so reloading the
+  page does not lose them.
+- **Look back:** point at a graph, or focus a card and use the arrow keys. The
+  card's numbers change to that moment.
+- **Colours:** the variables at the top of `style.css`.
+- **Weak GPU:** add `?fps=30` to the address.
+
+## Install
+
+You need each Proxmox host's LAN address and a free address for the LXC. The
+examples use `192.168.0.10`, `192.168.0.11` and `192.168.0.50`. Run everything
+as root.
+
+### 1. Host agent, on each Proxmox host
+
+Copy `host-agent/` to the host, then check what it can read. This changes nothing:
+
+    cd host-agent
+    python3 host_agent.py --check
+
+Each running guest should be listed as `ok`, with its network ports and disk
+source. Then install it:
+
+    mkdir -p /opt/homelab-hud /etc/homelab-hud
+    cp host_agent.py /opt/homelab-hud/
+    cp host-agent.env.example /etc/homelab-hud/agent.env
+    cp homelab-hud-agent.service /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now homelab-hud-agent
+
+Test it from any machine on the LAN: `curl http://192.168.0.10:9101/snapshot`
+
+### 2. Read-only API token, on each Proxmox host
+
+The hosts are not clustered, so each needs its own:
+
+    pveum user add hud@pve --comment "homelab-hud, read-only"
+    pveum acl modify / --users hud@pve --roles PVEAuditor
+    pveum user token add hud@pve dash --privsep 0
+
+Save the `value` it prints; it is shown only once. `--privsep 0` gives the token
+the same rights as `hud@pve`, which has only PVEAuditor and no password.
+
+### 3. hud-server, in an Ubuntu 24.04 LXC
+
+Create an **unprivileged** container: 1 core, 512 MB RAM, 4 GB disk and a fixed
+address. Keep **nesting** enabled (the default); systemd's sandboxing needs it on
+Ubuntu 24.04. Copy `hud-server/` into it, then in the container:
+
+    cd hud-server
+    mkdir -p /opt/homelab-hud /etc/homelab-hud
+    cp -r hud_server.py demo.py static /opt/homelab-hud/
+    install -m 600 hud-server.env.example /etc/homelab-hud/hud-server.env
+    cp homelab-hud.service /etc/systemd/system/
+
+Copy `/etc/pve/pve-root-ca.pem` from each Proxmox host to
+`/etc/homelab-hud/host1-ca.pem` and `host2-ca.pem` in the container. These are
+public certificates, not keys; they let the server verify who it sends the token to.
+
+    chmod 644 /etc/homelab-hud/*-ca.pem
+    nano /etc/homelab-hud/hud-server.env      # addresses and tokens
+    systemctl daemon-reload
+    systemctl enable --now homelab-hud
+
+Open `http://192.168.0.50:8080` and press F11.
+
+### 4. Tighten access
+
+On each Proxmox host, set `AGENT_ALLOW=127.0.0.0/8,192.168.0.50/32` in
+`/etc/homelab-hud/agent.env` and run `systemctl restart homelab-hud-agent`. Only
+the hud-server can then read the agent.
+
+The dashboard has no login: anyone on `192.168.0.0/24` can view it. Narrow
+`HUD_ALLOW` to change that, and do not forward port 8080 on your router.
+
+## Add a new host
+
+1. Do steps 1 and 2 on the new host.
+2. Copy its `pve-root-ca.pem` to the LXC as `/etc/homelab-hud/host3-ca.pem`, and
+   `chmod 644` it.
+3. Add a `HOST3_...` block to `hud-server.env`, using the next number with no gaps.
+4. `systemctl restart homelab-hud`
+
+The layout adjusts itself. Three hosts fit a 1080p screen; with more, it scrolls.
+
+## Reading the numbers
+
+- **Guest CPU** is the share of the cores that guest was given, not of the host.
+- **VM RAM** is what the VM occupies on the host. Guests rarely hand memory back,
+  so it often sits near the limit and will differ from what the guest reports.
+  Container RAM excludes reclaimable file cache.
+- **In and out** are from the guest's point of view. Above the line is in or read;
+  below is out or write. `±` is the scale at the graph's edge.
+- **Host network** counts physical ports only, so guest-to-guest traffic is not in it.
+- **Containers on ZFS:** disk reads include those served from ZFS's memory cache.
+
+## Where this differs from the original plan
+
+- **VM disk does not rely on `io.stat`.** Proxmox 8 usually does not create that
+  file for VMs, and turning it on means changing a host setting. The agent reads
+  the counters of the guest's own LVM or ZFS volumes instead, then ZFS dataset
+  counters, then `io.stat`. VM disks stored as files (qcow2 on a directory) have
+  no such source and show `–`.
+- **`io.stat` devices are not added up.** With LVM on a disk, the same bytes can
+  be listed for both layers, so the busiest device is used.
+- **All of a guest's network ports count**, not only `i0`.
+- **The display runs about 1.25 s behind**, so motion is drawn between two real
+  samples instead of guessed.
+
+## Troubleshooting
+
+| You see | Check |
+|---|---|
+| Agent: connection refused | `systemctl status homelab-hud-agent` on that host |
+| Agent: connection dropped | `AGENT_ALLOW` must include the LXC's address |
+| API: HTTP 401 | The token, including the `hud@pve!dash=` part |
+| API: certificate not trusted | The `CA` file is from that host, and `API` uses an address in its certificate |
+| API: token sees no node, or an empty activity log | The PVEAuditor role is on `/` |
+| Service fails with `226/NAMESPACE` | Enable nesting on the LXC |
+
+Logs: `journalctl -u homelab-hud-agent` or `journalctl -u homelab-hud`.
+
+## Layout
+
+    host-agent/   host_agent.py, systemd unit, example env
+    hud-server/   hud_server.py, demo.py, static/, systemd unit, example env
+    tests/        python -m unittest discover -s tests

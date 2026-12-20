@@ -1,0 +1,2 @@
+# These files run on Linux: a CRLF breaks systemd env files and shebangs.
+* text=auto eol=lf

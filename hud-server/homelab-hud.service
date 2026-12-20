@@ -1,0 +1,26 @@
+[Unit]
+Description=homelab-hud dashboard server
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# systemd reads this as root, so the file can stay chmod 600 while the server
+# itself runs unprivileged.
+EnvironmentFile=/etc/homelab-hud/hud-server.env
+ExecStart=/usr/bin/python3 /opt/homelab-hud/hud_server.py
+Restart=always
+RestartSec=3
+
+DynamicUser=yes
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
